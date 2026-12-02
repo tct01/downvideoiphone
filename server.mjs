@@ -66,9 +66,10 @@ const server = createServer(async (req, res) => {
     const fallback = join(root, 'index.html');
     const target = filePath.startsWith(root) && existsSync(filePath) && statSync(filePath).isFile() ? filePath : fallback;
     const extension = extname(target).toLowerCase();
+    const isNoCacheFile = extension === '.html' || pathname === '/sw.js' || pathname === '/registerSW.js' || pathname === '/manifest.webmanifest';
     res.writeHead(200, {
       'Content-Type': mimeTypes[extension] || 'application/octet-stream',
-      'Cache-Control': extension === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+      'Cache-Control': isNoCacheFile ? 'public, max-age=0, must-revalidate' : 'public, max-age=31536000, immutable',
       'X-Content-Type-Options': 'nosniff',
     });
     createReadStream(target).pipe(res);

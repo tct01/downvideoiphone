@@ -42,6 +42,7 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           navigateFallback: 'index.html',
+          navigateFallbackDenylist: [/^\/api\//],
           globPatterns: ['**/*.{js,css,html,svg,ico,png,webp}'],
           runtimeCaching: [{
             urlPattern: /^https:\/\/.*\.(?:png|jpg|jpeg|webp)$/i,

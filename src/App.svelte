@@ -61,11 +61,17 @@
     return !media.fileSize || media.fileSize <= MOBILE_AUTO_PREFETCH_MAX_BYTES;
   }
 
-  function triggerDirectProxyDownload(media: Media) {
+  function triggerDirectProxyDownload(media: Media, index: number) {
+    const fileLabel = media.kind === 'image' ? `image-${index + 1}` : media.kind === 'audio' ? 'audio' : 'video';
+    const mimeType = getMediaMimeType(media, 'application/octet-stream');
     const anchor = document.createElement('a');
     anchor.href = getMediaProxyUrl(media, false);
+    anchor.download = `clipsave-${fileLabel}-${Date.now()}.${getMediaExtension(media, mimeType)}`;
     anchor.rel = 'noopener';
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
     anchor.click();
+    anchor.remove();
   }
 
   const isValidLink = (value: string) => {
@@ -430,7 +436,7 @@
     // Desktop hoặc file quá lớn vượt ngưỡng RAM mobile: tải trực tiếp qua trình duyệt ở 0ms
     const tooLargeForRamShare = Boolean(media.fileSize && media.fileSize > MOBILE_RAM_SHARE_MAX_BYTES);
     if (!isMobileDevice() || tooLargeForRamShare) {
-      triggerDirectProxyDownload(media);
+      triggerDirectProxyDownload(media, index);
       return;
     }
 
