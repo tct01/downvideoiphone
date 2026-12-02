@@ -1,3 +1,4 @@
+import { createTimeoutSignal } from '../_shared/abort.js';
 import type { Provider } from '../_shared/provider.js';
 import type { Media, VideoData } from '../_shared/types.js';
 
@@ -27,9 +28,9 @@ type GenDownloadResponse = {
 
 export const gendownloadProvider: Provider = {
   name: 'gendownload',
-  timeoutMs: 25_000,
+  timeoutMs: 15_000,
 
-  async fetch(link: string): Promise<VideoData> {
+  async fetch(link: string, signal?: AbortSignal): Promise<VideoData> {
     const response = await fetch('https://gendownload.com/api/extract', {
       method: 'POST',
       headers: {
@@ -39,7 +40,7 @@ export const gendownloadProvider: Provider = {
         Referer: 'https://gendownload.com/',
       },
       body: JSON.stringify({ url: link }),
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: createTimeoutSignal(this.timeoutMs, signal),
     });
 
     if (!response.ok) throw new Error(`gendownload:${response.status}`);
@@ -58,6 +59,11 @@ export const gendownloadProvider: Provider = {
       const mimeType = kind === 'audio'
         ? (format === 'm4a' || format === 'aac' ? 'audio/mp4' : format === 'ogg' || format === 'opus' ? 'audio/ogg' : 'audio/mpeg')
         : (format === 'webm' ? 'video/webm' : format === 'mov' ? 'video/quicktime' : 'video/mp4');
+      const hasAudio = kind === 'audio'
+        ? true
+        : /video\s*only|no\s*audio|mute/i.test(`${f.label ?? ''} ${f.type ?? ''}`)
+          ? false
+          : true;
 
       return {
         url: f.url,
@@ -69,6 +75,7 @@ export const gendownloadProvider: Provider = {
           : null,
         kind,
         mimeType,
+        hasAudio,
       };
     });
 

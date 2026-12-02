@@ -25,6 +25,7 @@ loadDotenv(process.cwd());
 
 const root = join(fileURLToPath(new URL('.', import.meta.url)), 'dist');
 const port = Number(process.env.PORT || 5173);
+const host = process.env.HOST?.trim() || '127.0.0.1';
 const mimeTypes = { '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.xml': 'application/xml; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json', '.webp': 'image/webp', '.png': 'image/png', '.ico': 'image/x-icon' };
 
 async function sendWebResponse(response, res) {
@@ -48,7 +49,7 @@ function createWebRequest(req) {
   });
 }
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   try {
     const pathname = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`).pathname;
     if (pathname === '/api/video') {
@@ -75,4 +76,11 @@ createServer(async (req, res) => {
     if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ error: 'Lỗi máy chủ cục bộ.' }));
   }
-}).listen(port, '127.0.0.1', () => console.log(`ClipSave server listening at http://127.0.0.1:${port}`));
+});
+
+// Giữ keep-alive lâu hơn Nginx upstream keepalive để tái sử dụng kết nối TCP, tránh lỗi 502.
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
+server.requestTimeout = 310_000;
+
+server.listen(port, host, () => console.log(`ClipSave server listening at http://${host}:${port}`));

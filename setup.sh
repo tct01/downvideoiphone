@@ -78,10 +78,20 @@ if [[ -n "${WWW_DOMAIN}" ]] && ! getent ahosts "${WWW_DOMAIN}" >/dev/null 2>&1; 
   fail "${WWW_DOMAIN} chưa có DNS. Hãy tạo CNAME 'www' → '${DOMAIN}' (hoặc A/AAAA về VPS); nếu không dùng www, chạy lại và chọn N."
 fi
 
-info "Cài Nginx, Certbot và công cụ hệ thống"
+info "Cài Nginx, Certbot, FFmpeg, yt-dlp và công cụ hệ thống"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y ca-certificates curl gnupg nginx certbot python3-certbot-nginx rsync openssl
+apt-get install -y ca-certificates curl gnupg nginx certbot python3-certbot-nginx rsync openssl ffmpeg
+
+# Cài yt-dlp bản mới nhất cho provider cục bộ chất lượng cao (1080p/2K/4K có tiếng).
+# Không làm dừng deploy nếu GitHub tạm thời không truy cập được.
+if curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp" -o /usr/local/bin/yt-dlp.tmp; then
+  chmod 755 /usr/local/bin/yt-dlp.tmp
+  mv -f /usr/local/bin/yt-dlp.tmp /usr/local/bin/yt-dlp
+else
+  rm -f /usr/local/bin/yt-dlp.tmp
+  printf 'Cảnh báo: không tải được yt-dlp mới nhất; app vẫn hoạt động bằng các API provider dự phòng.\n' >&2
+fi
 
 NODE_SUPPORTED=0
 if command -v node >/dev/null 2>&1; then
@@ -275,6 +285,11 @@ if [[ -f "${NGINX_FILE}" ]]; then
 fi
 
 cat > "${NGINX_FILE}" <<EOF
+upstream ${APP_NAME}_backend {
+    server 127.0.0.1:${APP_PORT};
+    keepalive 32;
+}
+
 server {
     listen 80;
     listen [::]:80;
@@ -307,19 +322,20 @@ server {
 
     # Service Worker — không cache để PWA luôn cập nhật
     location = /sw.js {
-        proxy_pass http://127.0.0.1:${APP_PORT};
+        proxy_pass http://${APP_NAME}_backend;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header Connection "";
         proxy_hide_header Cache-Control;
         add_header Cache-Control "public, max-age=0, must-revalidate" always;
         add_header X-Content-Type-Options "nosniff" always;
     }
 
     location /api/media {
-        proxy_pass http://127.0.0.1:${APP_PORT};
+        proxy_pass http://${APP_NAME}_backend;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
@@ -335,7 +351,7 @@ server {
     }
 
     location / {
-        proxy_pass http://127.0.0.1:${APP_PORT};
+        proxy_pass http://${APP_NAME}_backend;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
@@ -393,6 +409,17 @@ certbot --nginx \
   --redirect \
   --email "${EMAIL}" \
   "${CERTBOT_DOMAINS[@]}"
+
+# Bật HTTP/2 trên block SSL để ghép kênh tải nhiều ảnh carousel / range request nhanh hơn.
+HTTP2_BACKUP="$(mktemp)"
+cp -a "${NGINX_FILE}" "${HTTP2_BACKUP}"
+if ! grep -Eq 'http2' "${NGINX_FILE}"; then
+  sed -i -E 's/(listen[[:space:]]+(\[::\]:)?443[[:space:]]+ssl)/\1 http2/g' "${NGINX_FILE}"
+  if ! nginx -t >/dev/null 2>&1; then
+    cp -a "${HTTP2_BACKUP}" "${NGINX_FILE}"
+  fi
+fi
+rm -f "${HTTP2_BACKUP}"
 
 if systemctl list-unit-files --type=timer 2>/dev/null | grep -q '^certbot.timer'; then
   systemctl enable --now certbot.timer

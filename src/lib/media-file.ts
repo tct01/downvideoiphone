@@ -49,14 +49,12 @@ function bytesEqual(bytes: Uint8Array, offset: number, expected: number[]): bool
   return expected.every((value, index) => bytes[offset + index] === value);
 }
 
-/** Detect the real container when providers and CDNs only return octet-stream. */
-export async function getBlobMediaMimeType(
-  blob: Blob,
+/** Detect the real container from the first 16 bytes without allocating an intermediate Blob. */
+export function detectMediaMimeTypeFromBytes(
+  bytes: Uint8Array,
   media: MediaFileDescriptor,
   responseType = '',
-): Promise<string> {
-  const bytes = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
-
+): string {
   if (bytes.length >= 3 && bytesEqual(bytes, 0, [0xff, 0xd8, 0xff])) return 'image/jpeg';
   if (bytes.length >= 8 && bytesEqual(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
   if (bytes.length >= 6 && String.fromCharCode(...bytes.slice(0, 6)).startsWith('GIF8')) return 'image/gif';
@@ -83,6 +81,16 @@ export async function getBlobMediaMimeType(
   if (bytes.length >= 4 && bytesEqual(bytes, 0, [0x4f, 0x67, 0x67, 0x53])) return 'audio/ogg';
 
   return getMediaMimeType(media, responseType);
+}
+
+/** Detect the real container when providers and CDNs only return octet-stream. */
+export async function getBlobMediaMimeType(
+  blob: Blob,
+  media: MediaFileDescriptor,
+  responseType = '',
+): Promise<string> {
+  const bytes = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+  return detectMediaMimeTypeFromBytes(bytes, media, responseType);
 }
 
 export function getMediaExtension(media: MediaFileDescriptor, mimeType = ''): string {

@@ -56,15 +56,16 @@ export async function fetchRemoteMedia(initialUrl: string, range: string | null,
   throw new Error('Too many redirects');
 }
 
-export async function probeMediaUrl(url: string): Promise<'available' | 'unavailable' | 'unknown'> {
+export async function probeMediaUrl(url: string, timeoutMs = 2_500): Promise<'available' | 'unavailable' | 'unknown'> {
   try {
-    const response = await fetchRemoteMedia(url, 'bytes=0-0', 6_000);
+    const response = await fetchRemoteMedia(url, 'bytes=0-0', timeoutMs);
     const status = response.status;
     await response.body?.cancel();
     if (status >= 200 && status < 400) return 'available';
     if (status >= 400 && status < 600) return 'unavailable';
     return 'unknown';
   } catch {
-    return 'unavailable';
+    // Timeout hoặc nghẽn mạng tạm thời không đồng nghĩa với link chết
+    return 'unknown';
   }
 }

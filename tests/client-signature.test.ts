@@ -34,14 +34,22 @@ test('accepts a fresh client signature and rejects tampering or stale requests',
 test('uses platform-specific provider priorities for TikTok and YouTube', () => {
   assert.deepEqual(
     providersForLink('https://www.tiktok.com/@user/photo/123').map((provider) => provider.name),
-    ['seekin', 'tikwm', 'snap-video', 'gendownload'],
+    ['tikwm', 'seekin', 'snap-video', 'gendownload'],
+  );
+  assert.deepEqual(
+    providersForLink('https://www.tiktok.com/@user/photo/123', { hasLocalYtDlp: true }).map((provider) => provider.name),
+    ['tikwm', 'seekin', 'snap-video', 'gendownload'],
+  );
+  assert.deepEqual(
+    providersForLink('https://www.tiktok.com/@user/video/123').map((provider) => provider.name),
+    ['tikwm', 'seekin', 'snap-video', 'gendownload'],
   );
   assert.deepEqual(
     providersForLink('https://www.youtube.com/watch?v=example').map((provider) => provider.name),
-    ['gendownload', 'seekin', 'snap-video', 'tikwm'],
+    ['gendownload', 'snap-video', 'seekin'],
   );
   assert.deepEqual(
-    providersForLink('https://youtu.be/example').map((provider) => provider.name),
-    ['gendownload', 'seekin', 'snap-video', 'tikwm'],
+    providersForLink('https://youtu.be/example', { hasLocalYtDlp: true }).map((provider) => provider.name),
+    ['ytdlp', 'gendownload', 'snap-video', 'seekin'],
   );
 });

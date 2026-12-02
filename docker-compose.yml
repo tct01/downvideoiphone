@@ -1,0 +1,36 @@
+services:
+  clipsave:
+    container_name: clipsave
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # Bắt buộc trùng với CLIENT_SIGNATURE_KEY runtime vì Vite nhúng key này lúc build frontend
+        CLIENT_SIGNATURE_KEY: ${CLIENT_SIGNATURE_KEY:?Hãy thiết lập CLIENT_SIGNATURE_KEY trong file .env}
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 5173
+      MEDIA_PROXY_SECRET: ${MEDIA_PROXY_SECRET:?Hãy thiết lập MEDIA_PROXY_SECRET trong file .env}
+      CLIENT_SIGNATURE_KEY: ${CLIENT_SIGNATURE_KEY:?Hãy thiết lập CLIENT_SIGNATURE_KEY trong file .env}
+      YTDLP_ENABLED: ${YTDLP_ENABLED:-1}
+    ports:
+      # Mặc định chỉ mở trên loopback cho Nginx/Caddy trên VPS reverse proxy.
+      # Nếu muốn mở trực tiếp ra ngoài, đặt BIND_IP=0.0.0.0 trong .env.
+      - "${BIND_IP:-127.0.0.1}:${APP_PORT:-5173}:5173"
+    volumes:
+      # Cache tạm cho video remux bằng yt-dlp + ffmpeg (tự dọn sau 15 phút, giới hạn 1 GB)
+      - clipsave_mux:/tmp/clipsave-mux
+    init: true
+    restart: unless-stopped
+    mem_limit: 768m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  clipsave_mux:

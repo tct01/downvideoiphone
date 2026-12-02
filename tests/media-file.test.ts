@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getBlobMediaMimeType, getMediaExtension, getMediaMimeType } from '../src/lib/media-file.js';
+import {
+  detectMediaMimeTypeFromBytes,
+  getBlobMediaMimeType,
+  getMediaExtension,
+  getMediaMimeType,
+} from '../src/lib/media-file.js';
 
 test('uses MP4 format instead of a generic provider MIME', () => {
   const media = { kind: 'video' as const, format: 'mp4', mimeType: 'application/octet-stream' };
@@ -28,4 +33,12 @@ test('detects an extension-less TikTok carousel image as JPEG', async () => {
   const mimeType = await getBlobMediaMimeType(blob, media, 'application/octet-stream');
   assert.equal(mimeType, 'image/jpeg');
   assert.equal(getMediaExtension(media, mimeType), 'jpg');
+});
+
+test('detectMediaMimeTypeFromBytes detects MP4 without creating a Blob', () => {
+  const bytes = new Uint8Array([0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]);
+  assert.equal(
+    detectMediaMimeTypeFromBytes(bytes, { kind: 'video', format: 'unknown' }, 'application/octet-stream'),
+    'video/mp4',
+  );
 });

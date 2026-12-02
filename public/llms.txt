@@ -1,0 +1,14 @@
+# ClipSave
+
+> ClipSave là công cụ web tiếng Việt giúp người dùng xem trước và lưu video hoặc ảnh từ các liên kết công khai trên thiết bị di động và máy tính.
+
+ClipSave ưu tiên trải nghiệm trên iPhone, không yêu cầu tạo tài khoản và chỉ xử lý nội dung mà người dùng chủ động cung cấp liên kết. URL chính thức của dịch vụ là `https://www.clipsave.top/`.
+
+## Trang chính
+
+- [ClipSave](https://www.clipsave.top/): Công cụ tải video đa nền tảng và lưu ảnh từ bài đăng công khai.
+
+## Thông tin thu thập dữ liệu
+
+- [Sitemap XML](https://www.clipsave.top/sitemap.xml): Danh sách URL chính thức mà website đề xuất cho công cụ tìm kiếm và trình thu thập dữ liệu.
+- [Robots.txt](https://www.clipsave.top/robots.txt): Chỉ dẫn thu thập dữ liệu hiện hành của website.

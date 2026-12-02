@@ -1,3 +1,4 @@
+import { createTimeoutSignal } from '../_shared/abort.js';
 import type { Provider } from '../_shared/provider.js';
 import type { Media, VideoData } from '../_shared/types.js';
 
@@ -78,9 +79,9 @@ function videoMedia(url: string | null, label: string, size: number | null): Med
 
 export const tikwmProvider: Provider = {
   name: 'tikwm',
-  timeoutMs: 20_000,
+  timeoutMs: 12_000,
 
-  async fetch(link: string): Promise<VideoData> {
+  async fetch(link: string, signal?: AbortSignal): Promise<VideoData> {
     if (!isTikTokLink(link)) throw new Error('tikwm_unsupported');
 
     const body = new URLSearchParams({ url: link, hd: '1' });
@@ -94,7 +95,7 @@ export const tikwmProvider: Provider = {
         'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1',
       },
       body: body.toString(),
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: createTimeoutSignal(this.timeoutMs, signal),
     });
 
     if (!response.ok) throw new Error(`tikwm:${response.status}`);

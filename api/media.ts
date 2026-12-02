@@ -1,3 +1,4 @@
+import { isYtDlpMuxUrl, serveYtDlpMuxedMedia } from './_shared/local-ytdlp.js';
 import { verifyMediaToken } from './_shared/media-token.js';
 import { fetchRemoteMedia, isSafeMediaUrl } from './_shared/remote-media.js';
 
@@ -25,6 +26,9 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   try {
+    if (isYtDlpMuxUrl(mediaUrl)) {
+      return await serveYtDlpMuxedMedia(mediaUrl, request.headers.get('range'), inline);
+    }
     const upstream = await fetchRemoteMedia(mediaUrl, request.headers.get('range'));
     if (!upstream.ok || !upstream.body) {
       return Response.json({ error: 'Không thể tải media. Vui lòng thử lại.' }, { status: upstream.status || 502 });

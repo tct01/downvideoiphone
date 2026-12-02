@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { getBlobMediaMimeType, getMediaExtension, getMediaMimeType } from './lib/media-file';
+  import { onDestroy } from 'svelte';
+  import { detectMediaMimeTypeFromBytes, getBlobMediaMimeType, getMediaExtension, getMediaMimeType } from './lib/media-file';
   import { createClientSignatureHeaders } from './lib/client-signature';
   import { fetchWithTimeout } from './lib/fetch-with-timeout';
 
   type Media = { url: string; label?: string | null; format?: string | null; fileSize?: number | null; sizeStr?: string | null; kind?: 'video' | 'audio' | 'image'; mimeType?: string | null; quality?: number | null; hasAudio?: boolean | null; proxyToken?: string; proxyExpires?: number };
   type VideoResult = { title?: string | null; imageUrl?: string | null; duration?: string | null; media: Media; medias?: Media[] };
 
-  const platforms = ['Youtube', 'Tiktok', 'Xiaohongshu', 'Instagram', 'Twitter/X', 'Douyin', 'Bilibili', 'Facebook', 'Kwai'];
+  const MOBILE_AUTO_PREFETCH_MAX_BYTES = 80 * 1024 * 1024;
+  const MOBILE_RAM_SHARE_MAX_BYTES = 180 * 1024 * 1024;
 
   let link = '';
   let selectedPlatform = 'Tiktok';
@@ -15,7 +17,9 @@
   let result: { title?: string | null; imageUrl?: string | null; duration?: string | null; medias: Media[] } | null = null;
   let savingIndex: number | null = null;
   let previewingIndex: number | null = null;
+  let activePreviewUrl: string | null = null;
   let preparedFiles: Array<File | null> = [];
+  let preparedObjectUrls: Array<string | null> = [];
   let mediaStates: Array<'idle' | 'loading' | 'ready' | 'error'> = [];
   let mediaProgress: Array<number | string> = [];
   let mediaAbortControllers: Array<AbortController | null> = [];
@@ -25,6 +29,44 @@
   let linkInput: HTMLInputElement;
   let pasteHint = false;
   let showAllOptions = false;
+
+  const isMobileDevice = () => /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+
+  function revokePreparedObjectUrls() {
+    for (const objectUrl of preparedObjectUrls) {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    }
+    preparedObjectUrls = [];
+  }
+
+  onDestroy(() => {
+    mediaAbortControllers.forEach((controller) => controller?.abort());
+    revokePreparedObjectUrls();
+  });
+
+  function togglePreview(media: Media, index: number) {
+    if (previewingIndex === index) {
+      previewingIndex = null;
+      activePreviewUrl = null;
+      return;
+    }
+    previewingIndex = index;
+    // Tận dụng File đã tải sẵn trong RAM nếu có → mở tức thì 0ms, tránh tải lại qua mạng lần 2
+    activePreviewUrl = preparedObjectUrls[index] || getMediaProxyUrl(media, true);
+  }
+
+  function shouldAutoPrefetch(media: Media | undefined): boolean {
+    if (!media || !isMobileDevice()) return false;
+    if (media.kind === 'image') return true;
+    return !media.fileSize || media.fileSize <= MOBILE_AUTO_PREFETCH_MAX_BYTES;
+  }
+
+  function triggerDirectProxyDownload(media: Media) {
+    const anchor = document.createElement('a');
+    anchor.href = getMediaProxyUrl(media, false);
+    anchor.rel = 'noopener';
+    anchor.click();
+  }
 
   const isValidLink = (value: string) => {
     try {
@@ -76,13 +118,16 @@
     }
   }
 
-  async function analyse() {
+  async function analyse(forceRefresh = false) {
     mediaAbortControllers.forEach((controller) => controller?.abort());
+    revokePreparedObjectUrls();
     const runId = ++preparationId;
     error = '';
     result = null;
     previewingIndex = null;
+    activePreviewUrl = null;
     preparedFiles = [];
+    preparedObjectUrls = [];
     mediaStates = [];
     mediaProgress = [];
     mediaAbortControllers = [];
@@ -106,10 +151,11 @@
       const reqUrl = new URL('/api/video', window.location.origin);
       const normalizedLink = link.trim();
       reqUrl.searchParams.set('link', normalizedLink);
+      if (forceRefresh) reqUrl.searchParams.set('refresh', '1');
       const signatureHeaders = await createClientSignatureHeaders(normalizedLink);
       const response = await fetchWithTimeout(reqUrl.toString(), {
         headers: { Accept: 'application/json', ...signatureHeaders },
-      }, 40_000);
+      }, 35_000);
 
       const payload = (await response.json()) as VideoResult & { error?: string };
 
@@ -133,12 +179,15 @@
       mediaStates = Array(allMedias.length).fill('idle');
       mediaProgress = Array(allMedias.length).fill(0);
       preparedFiles = Array(allMedias.length).fill(null);
+      preparedObjectUrls = Array(allMedias.length).fill(null);
       mediaAbortControllers = Array(allMedias.length).fill(null);
       shareFailures = Array(allMedias.length).fill(0);
       mediaNeedsRefresh = Array(allMedias.length).fill(false);
       showAllOptions = false;
       status = 'success';
-      void prepareOneFile(allMedias[0], 0, runId);
+      if (shouldAutoPrefetch(allMedias[0])) {
+        void prepareOneFile(allMedias[0], 0, runId);
+      }
     } catch (cause) {
       if (runId !== preparationId) return;
       status = 'error';
@@ -204,7 +253,6 @@
         throw new Error('Không thể tải nội dung. Vui lòng thử lại.');
       }
       const responseType = response.headers.get('content-type') || 'application/octet-stream';
-      const declaredContentType = getMediaMimeType(media, responseType);
       const responseSize = Number(response.headers.get('content-length'));
       const declaredSize = Number(media.fileSize);
       const totalBytes = Number.isFinite(responseSize) && responseSize > 0
@@ -212,18 +260,27 @@
         : Number.isFinite(declaredSize) && declaredSize > 0
           ? declaredSize
           : 0;
-      let blob: Blob;
+      let file: File;
+      const fileLabel = media.kind === 'image' ? `image-${index + 1}` : media.kind === 'audio' ? 'audio' : 'video';
 
       if (response.body) {
         const reader = response.body.getReader();
-        const chunks: ArrayBuffer[] = [];
+        const chunks: BlobPart[] = [];
+        const headerBytes = new Uint8Array(16);
+        let headerOffset = 0;
         let receivedBytes = 0;
         let lastByteProgress = '';
+        let lastProgressUiAt = 0;
 
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          chunks.push(value.slice().buffer as ArrayBuffer);
+          if (headerOffset < 16) {
+            const take = Math.min(16 - headerOffset, value.byteLength);
+            headerBytes.set(value.subarray(0, take), headerOffset);
+            headerOffset += take;
+          }
+          chunks.push(value.buffer instanceof ArrayBuffer ? (value as BlobPart) : new Uint8Array(value));
           receivedBytes += value.byteLength;
 
           if (totalBytes > 0) {
@@ -235,35 +292,45 @@
               mediaProgress = nextProgress;
             }
           } else {
+            const now = performance.now();
+            if (now - lastProgressUiAt < 120) continue;
             const byteProgress = `${(receivedBytes / 1_048_576).toFixed(1)} MB`;
             if (byteProgress === lastByteProgress || runId !== preparationId) continue;
             const nextProgress = [...mediaProgress];
             nextProgress[index] = byteProgress;
             mediaProgress = nextProgress;
             lastByteProgress = byteProgress;
+            lastProgressUiAt = now;
           }
         }
 
-        blob = new Blob(chunks, { type: declaredContentType });
+        if (runId !== preparationId) return;
+        const contentType = detectMediaMimeTypeFromBytes(headerBytes.subarray(0, headerOffset), media, responseType);
+        file = new File(chunks, `clipsave-${fileLabel}-${Date.now()}.${getMediaExtension(media, contentType)}`, { type: contentType });
       } else {
-        blob = await response.blob();
+        const blob = await response.blob();
+        if (runId !== preparationId) return;
+        const contentType = await getBlobMediaMimeType(blob, media, responseType);
+        file = new File([blob], `clipsave-${fileLabel}-${Date.now()}.${getMediaExtension(media, contentType)}`, { type: contentType });
       }
       if (runId !== preparationId) return;
 
-      const contentType = await getBlobMediaMimeType(blob, media, responseType);
       const nextFiles = [...preparedFiles];
-      const normalizedBlob = blob.type === contentType ? blob : new Blob([blob], { type: contentType });
-      const fileLabel = media.kind === 'image' ? `image-${index + 1}` : media.kind === 'audio' ? 'audio' : 'video';
-      nextFiles[index] = new File([normalizedBlob], `clipsave-${fileLabel}-${Date.now()}.${getMediaExtension(media, contentType)}`, { type: contentType });
+      nextFiles[index] = file;
       preparedFiles = nextFiles;
+
+      const previousObjectUrl = preparedObjectUrls[index];
+      if (previousObjectUrl) URL.revokeObjectURL(previousObjectUrl);
+      const nextObjectUrls = [...preparedObjectUrls];
+      nextObjectUrls[index] = URL.createObjectURL(file);
+      preparedObjectUrls = nextObjectUrls;
+
       {
         displayedPercent = 100;
         const nextProgress = [...mediaProgress];
         nextProgress[index] = 100;
         mediaProgress = nextProgress;
       }
-      await new Promise<void>((resolve) => setTimeout(resolve, 180));
-      if (runId !== preparationId) return;
       const nextStatesUpdated = [...mediaStates];
       nextStatesUpdated[index] = 'ready';
       mediaStates = nextStatesUpdated;
@@ -290,13 +357,14 @@
     }
   }
 
-  function downloadPreparedFile(file: File) {
-    const objectUrl = URL.createObjectURL(file);
+  function downloadPreparedFile(file: File, index: number) {
+    const existingUrl = preparedObjectUrls[index];
+    const objectUrl = existingUrl || URL.createObjectURL(file);
     const anchor = document.createElement('a');
     anchor.href = objectUrl;
     anchor.download = file.name;
     anchor.click();
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
+    if (!existingUrl) window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
   }
 
   async function triggerDownloadOrShare(file: File, index: number) {
@@ -304,10 +372,10 @@
     error = '';
     if (result) status = 'success';
     try {
-      const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+      const isMobile = isMobileDevice();
 
       if ((shareFailures[index] ?? 0) >= 2 || !isMobile) {
-        downloadPreparedFile(file);
+        downloadPreparedFile(file, index);
         return;
       }
 
@@ -330,7 +398,7 @@
           return;
         }
       }
-      downloadPreparedFile(file);
+      downloadPreparedFile(file, index);
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === 'AbortError') return;
       error = 'Không thể tải nội dung. Vui lòng thử lại.';
@@ -343,7 +411,7 @@
   async function saveMedia(media: Media, index: number) {
     if (mediaStates[index] === 'error') {
       if (mediaNeedsRefresh[index]) {
-        await analyse();
+        await analyse(true);
         return;
       }
       const nextStates = [...mediaStates];
@@ -356,6 +424,13 @@
     const file = preparedFiles[index];
     if (file) {
       await triggerDownloadOrShare(file, index);
+      return;
+    }
+
+    // Desktop hoặc file quá lớn vượt ngưỡng RAM mobile: tải trực tiếp qua trình duyệt ở 0ms
+    const tooLargeForRamShare = Boolean(media.fileSize && media.fileSize > MOBILE_RAM_SHARE_MAX_BYTES);
+    if (!isMobileDevice() || tooLargeForRamShare) {
+      triggerDirectProxyDownload(media);
       return;
     }
 
@@ -429,7 +504,7 @@
       <button class="paste" type="button" on:click={pasteLink}>Dán</button>
     </div>
     {#if pasteHint}<p class="paste-hint">Chạm giữ trong ô rồi chọn <strong>Dán</strong>.</p>{/if}
-    <button class="analyse" type="button" on:click={analyse} disabled={status === 'loading'}>
+    <button class="analyse" type="button" on:click={() => analyse()} disabled={status === 'loading'}>
       {#if status === 'loading'}<span class="mini-loader" aria-hidden="true"></span> Đang kiểm tra…{:else}Tải xuống <span aria-hidden="true">→</span>{/if}
     </button>
   </section>
@@ -491,7 +566,7 @@
                   <div class="image-item-content">
                     <div class="image-item-title"><strong>Ảnh {position + 1}</strong><span>{(item.media.format || 'Ảnh').toUpperCase()}</span></div>
                     <div class="image-actions">
-                      <button class="view" type="button" on:click={() => (previewingIndex = previewingIndex === item.index ? null : item.index)}>
+                      <button class="view" type="button" on:click={() => togglePreview(item.media, item.index)}>
                         {previewingIndex === item.index ? 'Đóng ảnh' : 'Xem ảnh'}
                       </button>
                       <button class="save" type="button" on:click={() => saveMedia(item.media, item.index)} disabled={mediaStates[item.index] === 'loading' || savingIndex === item.index}>
@@ -512,8 +587,8 @@
                   </div>
                   {#if previewingIndex === item.index}
                     <div class="image-preview-panel">
-                      <div class="viewer-head"><strong>Ảnh {position + 1}</strong><button type="button" on:click={() => (previewingIndex = null)} aria-label={`Đóng ảnh ${position + 1}`}>Đóng</button></div>
-                      <img src={getMediaProxyUrl(item.media, true)} alt={`Ảnh ${position + 1} kích thước đầy đủ`} />
+                      <div class="viewer-head"><strong>Ảnh {position + 1}</strong><button type="button" on:click={() => { previewingIndex = null; activePreviewUrl = null; }} aria-label={`Đóng ảnh ${position + 1}`}>Đóng</button></div>
+                      <img src={activePreviewUrl || getMediaProxyUrl(item.media, true)} alt={`Ảnh ${position + 1} kích thước đầy đủ`} />
                     </div>
                   {/if}
                 </div>
@@ -559,15 +634,15 @@
       {:else if bestMedia}
         {#if previewingIndex === 0}
           <div class="video-viewer">
-            <div class="viewer-head"><strong>Xem trước video</strong><button type="button" on:click={() => (previewingIndex = null)} aria-label="Đóng trình xem">Đóng</button></div>
+            <div class="viewer-head"><strong>Xem trước video</strong><button type="button" on:click={() => { previewingIndex = null; activePreviewUrl = null; }} aria-label="Đóng trình xem">Đóng</button></div>
             <!-- svelte-ignore a11y_media_has_caption -->
-            <video src={getMediaProxyUrl(bestMedia, true)} poster={result.imageUrl || undefined} controls playsinline preload="metadata"></video>
+            <video src={activePreviewUrl || getMediaProxyUrl(bestMedia, true)} poster={result.imageUrl || undefined} controls playsinline preload="metadata"></video>
           </div>
         {/if}
         <div class="downloads">
           <div class="download-row">
             <div class="row-actions">
-              <button class="view" type="button" on:click={() => (previewingIndex = previewingIndex === 0 ? null : 0)}>{previewingIndex === 0 ? 'Đóng video' : 'Xem video'}</button>
+              <button class="view" type="button" on:click={() => togglePreview(bestMedia!, 0)}>{previewingIndex === 0 ? 'Đóng video' : 'Xem video'}</button>
               <button class="save" type="button" on:click={() => saveMedia(bestMedia!, 0)} disabled={mediaStates[0] === 'loading' || savingIndex === 0}>
                 {#if mediaStates[0] === 'loading'}
                   <span
